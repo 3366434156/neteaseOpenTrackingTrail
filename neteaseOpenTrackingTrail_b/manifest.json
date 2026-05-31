@@ -1,31 +1,17 @@
 {
-    "format_version": 1,
+    "format_version": 2,
     "header": {
-        "description": "",
-        "name": "",
-        "uuid": "f7125825-793b-438b-a877-bb923b21d7a6",
-        "version": [
-            1,
-            0,
-            0
-        ],
-        "min_engine_version": [
-            1,
-            18,
-            0
-        ]
+        "name": "刀光 Behavior Pack",
+        "description": "刀光 - 行为包",
+        "uuid": "9bb8a78c-5efa-4d43-b087-04feacbceb12",
+        "version": [1, 0, 0],
+        "min_engine_version": [1, 20, 0]
     },
     "modules": [
         {
-            "description": "",
             "type": "data",
-            "uuid": "4a9b6386-f405-4597-a637-5444233dbabf",
-            "version": [
-                1,
-                0,
-                0
-            ]
+            "uuid": "4fb78299-589e-4147-b816-d58e0194a9e3",
+            "version": [1, 0, 0]
         }
-    ],
-    "dependencies": []
+    ]
 }

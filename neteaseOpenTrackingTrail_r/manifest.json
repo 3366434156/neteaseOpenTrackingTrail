@@ -1,40 +1,17 @@
 {
-    "format_version": 1,
+    "format_version": 2,
     "header": {
-        "description": "",
-        "name": "",
-        "uuid": "a2faac54-2d55-4551-a591-f177057e6166",
-        "version": [
-            1,
-            0,
-            0
-        ],
-        "min_engine_version": [
-            1,
-            18,
-            0
-        ]
+        "name": "刀光 Resource Pack",
+        "description": "刀光 - 资源包",
+        "uuid": "8829a9be-1c4e-4ca0-8ab1-013b14b78368",
+        "version": [1, 0, 0],
+        "min_engine_version": [1, 20, 0]
     },
     "modules": [
         {
-            "description": "",
             "type": "resources",
-            "uuid": "d2b18b96-88a4-433e-bd35-05d08860ac1b",
-            "version": [
-                1,
-                0,
-                0
-            ]
-        }
-    ],
-    "dependencies": [
-        {
-            "uuid": "f7125825-793b-438b-a877-bb923b21d7a6",
-            "version": [
-                1,
-                0,
-                0
-            ]
+            "uuid": "1b0fdf45-8b37-440f-88de-c2ad28265426",
+            "version": [1, 0, 0]
         }
     ]
 }

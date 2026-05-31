@@ -50,8 +50,7 @@ class _ModelPool(object):
             return mid
         try:
             mid = compFactory.CreateModel(levelId).CreateFreeModel(
-                entityId=levelId,
-                modelName=self.modelName,
+                self.modelName,
             )
             self._used.add(mid)
             return mid
@@ -68,7 +67,8 @@ class _ModelPool(object):
                 compFactory.CreateModel(levelId).RemoveFreeModel(modelId)
             except Exception:
                 pass
-            self._free = [x for x in self._free if x[0] != modelId]
+            # 从空闲池清除（modelId 是单纯的 int）
+            self._free = [x for x in self._free if x != modelId]
         else:
             if modelId in self._used:
                 self._used.discard(modelId)
@@ -112,6 +112,8 @@ class KnifeLightEffect(object):
         self.length = 30
         self.defaultLength = 30
         self.free = False  # 释放中
+        self._freeFrames = 0  # 释放计时器
+        self._cachedModelComp = None  # 缓存 CreateModel(levelId) 避免每帧重复创建
 
     # ── 工具方法 ──
 
@@ -130,21 +132,29 @@ class KnifeLightEffect(object):
         self.defaultLength = self.length
 
     def onFree(self):
-        """进入淡出模式"""
+        """进入淡出模式 — 快速收缩后销毁"""
         self.free = True
+        self._freeFrames = 60  # 1秒后强制销毁（30tick/s × 2s=60帧加速）
 
     def destroy(self):
         """立即销毁所有模型"""
         self._modelPool.freeAll()
         self.knifeList = []
+        self._cachedModelComp = None
 
     # ── 核心：每帧渲染更新（与原版 renderUpdate 逻辑一致）──
 
     def renderUpdate(self, begPos, endPos):
         """每帧调用：创建碎片 → 遍历链表渲染"""
         self.createKnifeFrag(begPos, endPos)
+        n = len(self.knifeList)
 
-        for i in range(len(self.knifeList)):
+        # 首次调用时打印诊断信息
+        if not hasattr(self, '_debugPrinted'):
+            self._debugPrinted = True
+            print("[刀光] renderUpdate 首次: knifeList=%d fragments, length=%d" % (n, self.length))
+
+        for i in range(n):
             if i >= len(self.knifeList) - 1:
                 return
             now = self.knifeList[i]
@@ -245,6 +255,19 @@ class KnifeLightEffect(object):
         if self.free:
             width = 0.001
 
+        if self.free:
+            width = 0.001
+            self._freeFrames -= 1
+            # 释放模式下快速缩减碎片数（每2帧删1个）
+            if self._freeFrames % 2 == 0 and len(self.knifeList) > 1:
+                oldFrag = self.knifeList.pop()
+                self._modelPool.free(oldFrag[0], True)
+            if self._freeFrames <= 0:
+                self._modelPool.freeAll()
+                self.knifeList = []
+                self._cachedModelComp = None
+                return
+
         direction = clientApi.GetDirFromRot(
             clientApi.GetRotFromDir(tuple(endPos[j] - begPos[j] for j in range(3))))
 
@@ -255,8 +278,16 @@ class KnifeLightEffect(object):
         if modelId is None:
             return
 
-        modelComp = compFactory.CreateModel(levelId)
-        modelComp.SetTexture(self.effectArgs.get("texture", "open_knife_light"), modelId)
+        if self._cachedModelComp is None:
+            self._cachedModelComp = compFactory.CreateModel(levelId)
+        modelComp = self._cachedModelComp
+        if modelComp:
+            modelComp.SetTexture(self.effectArgs.get("texture", "open_knife_light"), modelId)
+            if not hasattr(self, '_firstFragPrinted'):
+                self._firstFragPrinted = True
+                print("[刀光] createKnifeFrag 首个: modelId=%s bone=(%.1f,%.1f,%.1f) target=(%.1f,%.1f,%.1f)" % (
+                    modelId, bonePos[0], bonePos[1], bonePos[2],
+                    targetPos[0], targetPos[1], targetPos[2]))
         if self.effectArgs.get("bloom", False):
             modelComp.SetModelMaterial(modelId, "knife_light_bloom")
 
@@ -281,9 +312,15 @@ class KnifeLightEffect(object):
 
         nb = now[1]; ne = now[2]; lb = last[1]; le = last[2]
 
-        modelComp = compFactory.CreateModel(levelId)
+        modelComp = self._cachedModelComp
+        if modelComp is None:
+            modelComp = compFactory.CreateModel(levelId)
+            self._cachedModelComp = modelComp
+        if modelComp is None:
+            return
+
         modelComp.SetFreeModelPos(fragModel, nb[0], nb[1], nb[2])
-        modelComp.SetFreeModelScale(fragModel, 1, 1, 1)
+        modelComp.SetFreeModelScale(fragModel, 0.02, 0.02, 0.02)   # <-- 诊断：如果正方形缩小了，说明 shader 没控制位置
         modelComp.SetFreeModelRot(fragModel, 0, 0, 0)
 
         lp = round(1 - (index + 3) / float(len(self.knifeList)), 2)
@@ -369,14 +406,17 @@ class KnifeLightRenderer(object):
         renderer.destroy()
     """
 
-    # ── 玩家骨骼名候选列表（多个变体，按优先级尝试）──
-    BONE_CANDIDATES_ROOT = [
-        "rightArm", "RightArm", "right_arm", "Right_Arm",
-    ]
-    BONE_CANDIDATES_TIP = [
-        "rightItem", "RightItem", "right_item", "Right_Item",
-        "RightHand", "rightHand", "right_hand",
-    ]
+    # ── 玩家骨骼名候选列表 ──
+    # 来源: vanilla/models/entity/humanoid.custom.geo.json
+    #   rightArm  pivot (-5, 22, 0)  parent=body
+    #   rightItem pivot (-6, 15, 1)  parent=rightArm (含 locators: lead_hold)
+    # 探测顺序: GetBoneWorldPos → GetBonePositionFromMinecraftObject → 粒子定位器
+    BONE_CANDIDATES_ROOT = ["rightArm", "RightArm", "right_arm"]
+    BONE_CANDIDATES_TIP = ["rightItem", "RightItem", "right_item", "rightHand"]
+
+    # 探测重试策略
+    PROBE_RETRY_MAX = 5      # 最多重试次数
+    PROBE_RETRY_INTERVAL = 20  # 重试间隔（30tick/s ≈ 0.67秒）
 
     def __init__(self, entityId):
         self.entityId = entityId
@@ -386,75 +426,156 @@ class KnifeLightRenderer(object):
         self._releasing = False
         self._releaseTimer = 0
 
-        # ── 骨骼名缓存（探测后确定）──
-        self._boneRoot = None  # 根部定位器（肩膀/上臂）
-        self._boneTip = None   # 尖端定位器（手掌/手持物品）
+        # ── 骨骼名缓存 ──
+        self._boneRoot = None
+        self._boneTip = None
         self._bonesReady = False
+        self._useEstimated = False  # True=骨骼API全挂，用兜底推算
+        self._probeCount = 0
+        self._probeCooldown = 0
+        self._modelComp = None      # 缓存的 Model 组件（避免每帧 CreateModel）
 
     # ── 骨骼探测 ──
 
     def probe_bones(self):
         """
-        探测玩家实体上可用的骨骼名称。
-        依次尝试多种命名格式，找到第一个返回非 None 位置的。
+        探测玩家骨骼。先试 GetBoneWorldPos / GetBonePositionFromMinecraftObject，
+        再试粒子定位器（一次性，不缓存到渲染路径）。全部失败后启用兜底推算。
         """
+        self._probeCount += 1
         modelComp = compFactory.CreateModel(self.entityId)
         if modelComp is None:
-            print("[刀光] 无法获取 Model 组件")
-            return
+            return False
 
-        # 探测根部
+        found = False
+
+        # 根部探测 — 只用原生 API，不用粒子（太慢不可用于每帧渲染）
         for name in self.BONE_CANDIDATES_ROOT:
-            try:
-                pos = modelComp.GetBoneWorldPos(name)
-                if pos is not None:
-                    self._boneRoot = name
-                    print("[刀光] ✓ 根部骨骼: %s → %s" % (name, pos))
-                    break
-            except Exception as e:
-                print("[刀光] ✗ 根部骨骼 %s 报错: %s" % (name, e))
-        else:
-            print("[刀光] ⚠ 未找到可用根部骨骼！候选: %s" % self.BONE_CANDIDATES_ROOT)
+            pos = self._try_bone_api(modelComp, name)
+            if pos is not None:
+                self._boneRoot = name
+                print("[刀光] ✓ 根部骨骼: %s" % name)
+                found = True
+                break
 
-        # 探测尖端
+        # 尖端探测
         for name in self.BONE_CANDIDATES_TIP:
-            try:
-                pos = modelComp.GetBoneWorldPos(name)
-                if pos is not None:
-                    self._boneTip = name
-                    print("[刀光] ✓ 尖端骨骼: %s → %s" % (name, pos))
-                    break
-            except Exception as e:
-                print("[刀光] ✗ 尖端骨骼 %s 报错: %s" % (name, e))
-        else:
-            print("[刀光] ⚠ 未找到可用尖端骨骼！候选: %s" % self.BONE_CANDIDATES_TIP)
+            pos = self._try_bone_api(modelComp, name)
+            if pos is not None:
+                self._boneTip = name
+                print("[刀光] ✓ 尖端骨骼: %s" % name)
+                found = True
+                break
 
-        self._bonesReady = (self._boneRoot is not None and self._boneTip is not None)
-        if self._bonesReady:
-            print("[刀光] ★ 骨骼探测完成: root=%s, tip=%s" % (self._boneRoot, self._boneTip))
+        if found:
+            self._bonesReady = True
+            self._useEstimated = False
+            print("[刀光] ★ 骨骼探测完成 (第%d次): root=%s, tip=%s" % (
+                self._probeCount, self._boneRoot, self._boneTip))
+            return True
+
+        # 原生 API 全挂 → 尝试粒子定位器最后确认
+        if self._probeCount >= self.PROBE_RETRY_MAX - 2:
+            found_particle = False
+            for name in self.BONE_CANDIDATES_TIP[:1]:  # 只试一个尖端
+                pos = self._get_bone_via_particle(name)
+                if pos is not None:
+                    found_particle = True
+                    break
+            if found_particle and self.debug:
+                print("[刀光] 粒子定位器可行但每帧开销大，将使用兜底推算")
+
+        if self._probeCount >= self.PROBE_RETRY_MAX:
+            print("[刀光] ⚠ 骨骼 API 不可用，切换到兜底推算模式（从玩家朝向计算手部位置）")
+            self._useEstimated = True
+            self._bonesReady = True  # 标记为就绪（用兜底）
+            return True
+
+        self._probeCooldown = self.PROBE_RETRY_INTERVAL
+        return False
+
+    def _try_bone_api(self, modelComp, name):
+        """用原生 API 获取骨骼位置（不加粒子定位器）"""
+        try:
+            pos = modelComp.GetBoneWorldPos(name)
+            if pos is not None and len(pos) == 3 and any(v != 0 for v in pos):
+                return pos
+        except Exception:
+            pass
+        try:
+            pos = modelComp.GetBonePositionFromMinecraftObject(name)
+            if pos is not None and len(pos) == 3 and any(v != 0 for v in pos):
+                return pos
+        except Exception:
+            pass
+        return None
 
     def _get_bone_pos(self, boneName):
-        """获取骨骼世界坐标。返回 (x,y,z) 或 None。"""
+        """获取骨骼世界坐标（仅用原生 API，无粒子开销）"""
         if boneName is None:
             return None
         try:
-            modelComp = compFactory.CreateModel(self.entityId)
-            if modelComp is None:
+            if self._modelComp is None:
+                self._modelComp = compFactory.CreateModel(self.entityId)
+            if self._modelComp is None:
                 return None
-            return modelComp.GetBoneWorldPos(boneName)
+            return self._try_bone_api(self._modelComp, boneName)
         except Exception:
             return None
 
     def _get_locator_positions(self):
-        """获取两个定位器的世界坐标。返回 (begPos, endPos) 或 (None, None)。"""
+        """获取两个定位器坐标。返回 (begPos, endPos) 或 (None, None)。"""
         if not self._bonesReady:
-            # 尝试惰性探测
-            self.probe_bones()
-            if not self._bonesReady:
+            if self._probeCooldown > 0:
+                self._probeCooldown -= 1
                 return None, None
+            if self._probeCount >= self.PROBE_RETRY_MAX and not self._bonesReady:
+                return None, None
+            if not self.probe_bones():
+                return None, None
+
+        # 兜底推算模式 — 零 API 开销
+        if self._useEstimated:
+            return self._estimate_hand_positions()
+
+        # 骨骼 API 模式
         beg = self._get_bone_pos(self._boneRoot)
         end = self._get_bone_pos(self._boneTip)
+        if beg is None or end is None:
+            # 骨骼突然不可用 → 切兜底
+            self._useEstimated = True
+            return self._estimate_hand_positions()
         return beg, end
+
+    def _estimate_hand_positions(self):
+        """
+        兜底: 从玩家位置+朝向推算右手坐标。
+        当所有骨骼 API 都不可用（原版玩家模型无骨骼暴露）时启用。
+        """
+        try:
+            posComp = compFactory.CreatePos(self.entityId)
+            rotComp = compFactory.CreateRot(self.entityId)
+            if posComp is None or rotComp is None:
+                return None, None
+
+            px, py, pz = posComp.GetPos()
+            rx, ry = rotComp.GetRot()  # (俯仰, 偏航)
+
+            yaw = math.radians(ry)
+            handY = py + 1.0
+            fx = -math.sin(yaw)
+            fz = math.cos(yaw)
+            rightX = math.cos(yaw) * 0.3
+            rightZ = math.sin(yaw) * 0.3
+
+            # 根部 = 右肩高度
+            beg = (px + rightX + fx * 0.3, handY + 0.2, pz + rightZ + fz * 0.3)
+            # 尖端 = 右掌位置（更靠前）
+            end = (px + rightX + fx * 1.0, handY, pz + rightZ + fz * 1.0)
+
+            return beg, end
+        except Exception:
+            return None, None
 
     # ── 状态查询 ──
 
@@ -468,8 +589,17 @@ class KnifeLightRenderer(object):
         begPos, endPos = self._get_locator_positions()
         if begPos is None or endPos is None:
             return
-        if self._vecDist(begPos, endPos) < 0.05:
+        dist = self._vecDist(begPos, endPos)
+        if dist < 0.05:
             return  # 距离太短，跳过创建碎片
+
+        # 首次 tick 打印手部坐标
+        if not hasattr(self, '_tickDebugPrinted'):
+            self._tickDebugPrinted = True
+            print("[刀光] 手部坐标: beg=%s end=%s dist=%.2f estimated=%s" % (
+                "(" + ",".join("%.2f" % v for v in begPos) + ")",
+                "(" + ",".join("%.2f" % v for v in endPos) + ")",
+                dist, self._useEstimated))
 
         if not self._active:
             self._start()
@@ -484,10 +614,10 @@ class KnifeLightRenderer(object):
         eff = KnifeLightEffect()
         eff.entityId = self.entityId
         eff.effectArgs = {
-            "startColor": (1, 1, 1, 1),
-            "endColor": (1, 1, 1, 0),
-            "length": 5,
-            "width": 3,
+            "startColor": (1, 1, 1, 0.7),    # 白色半透明（原版配色）
+            "endColor": (1, 1, 1, 0.0),      # 尾部透明消失
+            "length": 1.5,      # 拖尾长度（1.5×30=45 碎片，~2秒）
+            "width": 1.5,       # 刀光宽度
             "offset": 0,
             "texture": "open_knife_light",
             "bloom": False,

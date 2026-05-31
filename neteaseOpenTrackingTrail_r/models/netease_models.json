@@ -1,15 +1,11 @@
 {
     "open_knife_light": {
-        "animation": {
-
-        },
+        "animation": {},
         "dy_load": false,
         "material": [
-            "open_knife_light"
+            "open_knife_light:entity_nocull"
         ],
-        "material_cpu": [
-
-        ],
+        "material_cpu": [],
         "mesh": "mesh/open_knife_light_mesh.json",
         "skeleton": "skeleton/open_knife_light_skeleton.json",
         "texture": {

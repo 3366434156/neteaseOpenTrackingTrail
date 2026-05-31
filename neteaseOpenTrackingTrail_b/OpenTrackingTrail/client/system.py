@@ -20,7 +20,7 @@ class TrackingTrailClientSystem(ClientSystem):
 
     # ── 调试开关 ──
     DEBUG = True          # True=输出骨骼探测日志
-    FRAME_SKIP = 2        # 每 N 帧创建一次碎片（2=30fps切片快慢适中, 3=20fps更省性能）
+    FRAME_SKIP = 2        # 每 N 帧创建一次碎片（2=约30fps，流畅拖尾）
     ENABLED = True        # False=完全关闭刀光渲染
     # ── 激活条件模式 ──
     # "always": 始终渲染（如原版 `if True` 行为）
