@@ -1,0 +1,80 @@
+{
+  // =========================================================================
+  // entity.material — 刀光渲染材质定义
+  // =========================================================================
+  // 每个材质绑定一组 vertexShader + fragmentShader，控制 FreeModel 的外观。
+  // "entity_nocull" 后缀 = 该材质允许双面渲染（不剔除背面），
+  // 保证刀光从任意角度看都可见。
+  // =========================================================================
+
+  "materials": {
+    "version": "1.0.0",
+
+    // -----------------------------------------------------------------------
+    // 材质1: 标准刀光（无泛光）
+    // -----------------------------------------------------------------------
+    // 用于普通刀光拖尾。使用 Blending 状态混合 alpha，实现从亮到透明的渐变。
+    // 对应 KnifeLightEffect 中 bloom=False 的绑定参数。
+    // -----------------------------------------------------------------------
+    "open_knife_light:entity_nocull": {
+      "vertexShader": "shaders/glsl/open_knife_light_vertex.glsl",
+      "fragmentShader": "shaders/glsl/open_knife_light_fragment.glsl",
+
+      // +states: 渲染状态混合模式。Blending 启用 alpha 混合，使刀光尾部透明淡出。
+      "+states": [ 
+        "Blending"
+      ],
+
+      // vertexFields: 着色器输入顶点属性
+      //   Position  — 顶点世界坐标
+      //   BoneId0   — 骨骼 ID（用于骨骼动画，刀光实际用不到但从模型继承）
+      //   Normal    — 法线方向
+      //   UV0       — 纹理坐标（映射 open_knife_light.png）
+      "vertexFields": [
+        {
+          "field": "Position"
+        },
+        {
+          "field": "BoneId0"
+        },
+        {
+          "field": "Normal"
+        },
+        {
+          "field": "UV0"
+        }
+      ]
+    },
+
+    // -----------------------------------------------------------------------
+    // 材质2: 泛光刀光（带 Bloom 后处理）
+    // -----------------------------------------------------------------------
+    // 与材质1共用同一对 shader，但额外定义了 BLOOM 宏。
+    // 片段着色器检测到 BLOOM 后会使刀光边缘发光，营造"光晕"视觉。
+    // 对应 KnifeLightEffect 中 bloom=True 的绑定参数。
+    // -----------------------------------------------------------------------
+    "open_knife_light_bloom:entity_nocull": {
+      "vertexShader": "shaders/glsl/open_knife_light_vertex.glsl",
+      "fragmentShader": "shaders/glsl/open_knife_light_fragment.glsl",
+
+      // +defines: 编译时宏，注入到 GLSL 源码
+      //   BLOOM → 片段着色器走泛光分支：输出到额外 RT，引擎后处理叠加发光
+      "+defines": [ "BLOOM" ],
+
+      "vertexFields": [
+        {
+          "field": "Position"
+        },
+        {
+          "field": "BoneId0"
+        },
+        {
+          "field": "Normal"
+        },
+        {
+          "field": "UV0"
+        }
+      ]
+    }
+  }
+}
